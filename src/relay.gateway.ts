@@ -7,6 +7,7 @@ import { Logger } from '@nestjs/common';
 import { WebSocket } from 'ws';
 import { GeminiService } from './ai/gemini.service';
 import { RiskScorerService } from './calls/risk-scorer.service';
+import { SmsService } from './notifications/sms.service';
 
 interface RelayEvent {
   type?: string;
@@ -26,6 +27,7 @@ export class RelayGateway implements OnGatewayConnection, OnGatewayDisconnect {
   constructor(
     private readonly geminiService: GeminiService,
     private readonly riskScorerService: RiskScorerService,
+    private readonly smsService: SmsService,
   ) {}
 
   handleConnection(client: WebSocket) {
@@ -41,8 +43,11 @@ export class RelayGateway implements OnGatewayConnection, OnGatewayDisconnect {
   handleDisconnect(client: WebSocket) {
     const callSid = this.clientCallSids.get(client);
     if (callSid) {
-      this.riskScorerService.endSession(callSid);
+      const ended = this.riskScorerService.endSession(callSid);
       this.logger.log(`Session ended on close for callSid=${callSid}`);
+      if (ended && !ended.alertSent) {
+        void this.dispatchAlertOnce(callSid);
+      }
     } else {
       this.logger.log('WebSocket client disconnected from /relay');
     }
@@ -142,10 +147,15 @@ export class RelayGateway implements OnGatewayConnection, OnGatewayDisconnect {
       this.logger.log(
         `callSid=${callSid} riskScore=${updated.riskScore} reason="${updated.shortReason}"`,
       );
+      if (updated.riskScore >= 75 && !updated.alertSent) {
+        void this.dispatchAlertOnce(callSid);
+      }
     }
 
     if (this.clientTurnSeq.get(client) !== turnSeq) {
-      this.logger.log(`Superseded reply ignored after interrupt for callSid=${callSid}`);
+      this.logger.log(
+        `Superseded reply ignored after interrupt for callSid=${callSid}`,
+      );
       return;
     }
 
@@ -164,6 +174,17 @@ export class RelayGateway implements OnGatewayConnection, OnGatewayDisconnect {
         : 'Caller interrupted agent response';
       this.riskScorerService.appendTranscript(callSid, 'system', note);
       this.logger.log(`Interrupt handled for callSid=${callSid}`);
+    }
+  }
+
+  private async dispatchAlertOnce(callSid: string) {
+    const session = this.riskScorerService.getSession(callSid);
+    if (!session || session.alertSent) {
+      return;
+    }
+    const payload = await this.smsService.sendAlert(session);
+    if (payload) {
+      this.riskScorerService.recordAlertSent(callSid, payload);
     }
   }
 
