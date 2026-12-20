@@ -1,9 +1,14 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 import type {
   CallLanguage,
   ConversationTurn,
   GeminiTurnAnalysis,
 } from '../ai/gemini.service';
+import type { SmsAlertPayload } from '../notifications/sms.service';
+import {
+  SESSION_REPOSITORY,
+  type SessionRepository,
+} from './session-repository.interface';
 
 export interface RiskFlags {
   credentialHarvesting: boolean;
@@ -21,6 +26,8 @@ export interface CallSessionState {
   endedAt?: string;
   riskScore: number;
   alertTriggered: boolean;
+  alertSent: boolean;
+  alertPayload?: SmsAlertPayload;
   flags: RiskFlags;
   shortReason: string;
   transcript: ConversationTurn[];
@@ -39,9 +46,29 @@ const ALERT_THRESHOLD = 75;
 export class RiskScorerService {
   private readonly sessions = new Map<string, CallSessionState>();
 
+  constructor(
+    @Optional()
+    @Inject(SESSION_REPOSITORY)
+    private readonly repository?: SessionRepository,
+  ) {
+    if (this.repository) {
+      const stored = this.repository.loadAll();
+      for (const session of stored) {
+        this.sessions.set(session.callSid, {
+          ...session,
+          alertSent: Boolean(session.alertSent),
+        });
+      }
+    }
+  }
+
   createSession(callSid: string, from: string): CallSessionState {
     const existing = this.sessions.get(callSid);
     if (existing) {
+      if (existing.from === 'unknown' && from && from !== 'unknown') {
+        existing.from = from;
+        this.persist();
+      }
       return existing;
     }
 
@@ -53,6 +80,7 @@ export class RiskScorerService {
       startedAt: new Date().toISOString(),
       riskScore: 0,
       alertTriggered: false,
+      alertSent: false,
       flags: {
         credentialHarvesting: false,
         urgencyThreat: false,
@@ -64,6 +92,7 @@ export class RiskScorerService {
     };
 
     this.sessions.set(callSid, session);
+    this.persist();
     return session;
   }
 
@@ -84,6 +113,7 @@ export class RiskScorerService {
       return undefined;
     }
     session.language = language;
+    this.persist();
     return session;
   }
 
@@ -101,6 +131,7 @@ export class RiskScorerService {
       text,
       timestamp: new Date().toISOString(),
     });
+    this.persist();
     return session;
   }
 
@@ -144,6 +175,21 @@ export class RiskScorerService {
       session.shortReason = analysis.shortReason;
     }
 
+    this.persist();
+    return session;
+  }
+
+  recordAlertSent(
+    callSid: string,
+    payload: SmsAlertPayload,
+  ): CallSessionState | undefined {
+    const session = this.sessions.get(callSid);
+    if (!session) {
+      return undefined;
+    }
+    session.alertSent = true;
+    session.alertPayload = payload;
+    this.persist();
     return session;
   }
 
@@ -155,7 +201,14 @@ export class RiskScorerService {
     if (session.status !== 'ended') {
       session.status = 'ended';
       session.endedAt = new Date().toISOString();
+      this.persist();
     }
     return session;
+  }
+
+  private persist(): void {
+    if (this.repository) {
+      this.repository.saveAll(this.getAllSessions());
+    }
   }
 }
