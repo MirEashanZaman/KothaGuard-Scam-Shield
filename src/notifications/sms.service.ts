@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Twilio } from 'twilio';
 import type { CallSessionState, RiskFlags } from '../calls/risk-scorer.service';
+import { redactSensitiveText } from '../common/redact.util';
 
 export interface SmsAlertPayload {
   callSid: string;
@@ -55,8 +56,9 @@ export class SmsService {
 
     this.sentCallSids.add(session.callSid);
 
+    const safeReason = redactSensitiveText(session.shortReason);
     const activeFlags = this.extractActiveFlags(session.flags);
-    const body = this.formatSmsBody(session, activeFlags);
+    const body = this.formatSmsBody(session, activeFlags, safeReason);
     const payload: SmsAlertPayload = {
       callSid: session.callSid,
       to: this.alertPhone || 'unconfigured',
@@ -64,7 +66,7 @@ export class SmsService {
       body,
       riskScore: session.riskScore,
       activeFlags,
-      shortReason: session.shortReason,
+      shortReason: safeReason,
       deliveryStatus: 'simulated',
       createdAt: new Date().toISOString(),
     };
@@ -105,6 +107,7 @@ export class SmsService {
   private formatSmsBody(
     session: CallSessionState,
     activeFlags: Array<keyof RiskFlags>,
+    safeReason: string,
   ): string {
     const flagSummary =
       activeFlags.length > 0 ? activeFlags.join(', ') : 'none';
@@ -112,7 +115,7 @@ export class SmsService {
       `KothaGuard Alert | Risk: ${session.riskScore}/100`,
       `Caller: ${session.from}`,
       `Flags: ${flagSummary}`,
-      `Summary: ${session.shortReason}`,
+      `Summary: ${safeReason}`,
       `Helplines: ${HELPLINES}`,
     ].join('\n');
   }
