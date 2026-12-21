@@ -105,6 +105,7 @@ export class RelayGateway implements OnGatewayConnection, OnGatewayDisconnect {
         'system',
         'Language switched to Bangla via DTMF 1',
       );
+      this.sendLanguageSwitch(client, 'bn-IN');
       this.sendTextReply(client, 'জি, আমি বাংলায় কথা বলছি। বলুন?');
       return;
     }
@@ -116,6 +117,7 @@ export class RelayGateway implements OnGatewayConnection, OnGatewayDisconnect {
         'system',
         'Language switched to English via DTMF 2',
       );
+      this.sendLanguageSwitch(client, 'en-US');
       this.sendTextReply(
         client,
         'Okay, I can speak in English now. Who is calling please?',
@@ -197,6 +199,19 @@ export class RelayGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.clientCallSids.set(client, callSid);
     this.riskScorerService.createSession(callSid, 'unknown');
     return callSid;
+  }
+
+  private sendLanguageSwitch(client: WebSocket, languageCode: 'bn-IN' | 'en-US') {
+    if (client.readyState !== WebSocket.OPEN) {
+      return;
+    }
+    client.send(
+      JSON.stringify({
+        type: 'language',
+        ttsLanguage: languageCode,
+        transcriptionLanguage: languageCode,
+      }),
+    );
   }
 
   private sendTextReply(client: WebSocket, token: string) {
