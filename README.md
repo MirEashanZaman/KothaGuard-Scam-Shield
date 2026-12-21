@@ -24,6 +24,32 @@ KothaGuard is a solo Track 1 Voice AI Agent built for the Twilio Voice AI Hackat
 - **Persistence:** Atomic JSON snapshot repository (`JsonSessionRepository`) with stale session cleanup
 - **Dashboard:** Next.js App Router + TypeScript (`dashboard/`)
 
+## Architecture & Design Patterns
+
+```mermaid
+flowchart LR
+  Caller["Forwarded Call"] --> Twilio["Twilio Voice & ConversationRelay"]
+  Twilio -- "POST /voice/incoming & /status" --> Guard["TwilioSignatureGuard"]
+  Guard --> Controller["CallsController"]
+  Twilio -- "WSS /relay (setup, dtmf, prompt, interrupt)" --> Gateway["RelayGateway"]
+  Gateway --> Gemini["GeminiService (@google/genai)"]
+  Gateway --> Scorer["RiskScorerService (0-100)"]
+  Scorer --> Repo["SessionRepository / JsonSessionRepository"]
+  Gateway -- "riskScore >= 75 or close" --> SMS["SmsService (Twilio SMS + Audit Log)"]
+  Controller -- "call end fallback" --> SMS
+  Dashboard["Next.js Dashboard (2s poll)"] -- "GET /health, /voice/sessions, /voice/alerts" --> Controller
+```
+
+KothaGuard keeps the voice path low-latency and avoids unnecessary abstraction while applying clean NestJS boundaries:
+
+| Pattern | Implementation | Role |
+| --- | --- | --- |
+| **Repository** | `SessionRepository` + `JsonSessionRepository` | Decouples call-session persistence (atomic JSON snapshots + stale cleanup) from scoring and controllers, allowing drop-in Postgres/SQLite replacement. |
+| **Gateway / Adapter** | `RelayGateway`, `GeminiService`, `SmsService` | Translates raw Twilio ConversationRelay WebSocket JSON events, Gemini structured JSON responses, and Twilio Programmable SMS behind typed domain services. |
+| **Guard Boundary** | `TwilioSignatureGuard` | Env-gated `X-Twilio-Signature` HMAC verification protecting `POST /voice/incoming` and `POST /voice/status`. |
+| **Modular DI** | `AiModule`, `CallsModule`, `NotificationsModule` | Scopes AI, telephony/risk state, and SMS alerting cleanly across NestJS dependency injection boundaries. |
+| **Idempotent Alerting** | `alertSent` + `sentCallSids` guard | Guarantees at most one SMS alert per `callSid` across mid-call (`riskScore >= 75`), WebSocket `close`, and `POST /voice/status` triggers. |
+
 ## Local Run Commands (`3000` + `3001`)
 
 1. Install dependencies for backend and dashboard:
