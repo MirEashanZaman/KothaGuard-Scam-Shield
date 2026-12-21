@@ -4,6 +4,7 @@ import type {
   ConversationTurn,
   GeminiTurnAnalysis,
 } from '../ai/gemini.service';
+import { redactSensitiveText } from '../common/redact.util';
 import type { SmsAlertPayload } from '../notifications/sms.service';
 import {
   SESSION_REPOSITORY,
@@ -128,7 +129,7 @@ export class RiskScorerService {
     }
     session.transcript.push({
       role,
-      text,
+      text: redactSensitiveText(text),
       timestamp: new Date().toISOString(),
     });
     this.persist();
@@ -172,7 +173,7 @@ export class RiskScorerService {
       session.alertTriggered = true;
     }
     if (analysis.shortReason) {
-      session.shortReason = analysis.shortReason;
+      session.shortReason = redactSensitiveText(analysis.shortReason);
     }
 
     this.persist();
