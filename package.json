@@ -9,7 +9,8 @@
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main",
-    "test": "node -r ts-node/register --test test/*.spec.ts"
+    "test": "node -r ts-node/register --test test/*.spec.ts",
+    "eval": "node -r ts-node/register --test test/scripted-calls.spec.ts"
   },
   "dependencies": {
     "@google/genai": "^1.0.0",
