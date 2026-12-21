@@ -64,17 +64,61 @@ Or with ngrok:
 ngrok http 3000
 ```
 
-6. Set `PUBLIC_WSS_URL=wss://<your-tunnel-host>/relay` and `PUBLIC_BASE_URL=https://<your-tunnel-host>` in `.env`.
+6. For local tunnel testing, set `TWILIO_VALIDATE_SIGNATURE=false`, `ENABLE_SIMULATION=true`, `DASHBOARD_ORIGIN=http://localhost:3001`, `PUBLIC_BASE_URL=https://<your-tunnel-host>`, and `PUBLIC_WSS_URL=wss://<your-tunnel-host>/relay` in `.env`.
 
-## Twilio Webhook URLs
+## Production Deployment Checklist
 
-Configure these URLs on your Twilio phone number:
+### 1. Backend Hosting (Railway / Render / Fly.io)
 
-- **Voice Webhook (A call comes in, HTTP POST):** `https://<your-tunnel-host>/voice/incoming`
-- **Call Status Callback (HTTP POST):** `https://<your-tunnel-host>/voice/status`
-- **ConversationRelay WebSocket (returned automatically in TwiML):** `wss://<your-tunnel-host>/relay`
+This repository includes [Dockerfile](Dockerfile), [render.yaml](render.yaml), and [railway.json](railway.json) for containerized NestJS + WebSocket (`/relay`) deployment. Set these environment variables in your host's dashboard (never commit `.env`):
 
-Set `TWILIO_VALIDATE_SIGNATURE=true` in `.env` to enforce `X-Twilio-Signature` validation on `/voice/incoming` and `/voice/status` (leave `false` for local testing without signed webhooks).
+```env
+PORT=3000
+NODE_ENV=production
+
+PUBLIC_BASE_URL=https://<your-backend-domain>
+PUBLIC_WSS_URL=wss://<your-backend-domain>/relay
+DASHBOARD_ORIGIN=https://<your-dashboard-domain>
+
+TWILIO_ACCOUNT_SID=ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+TWILIO_AUTH_TOKEN=<your_twilio_auth_token>
+TWILIO_FROM_NUMBER=+1XXXXXXXXXX
+USER_ALERT_PHONE=+1XXXXXXXXXX
+
+GEMINI_API_KEY=<your_gemini_api_key>
+GEMINI_MODEL=gemini-2.5-flash
+
+TWILIO_VALIDATE_SIGNATURE=true
+ENABLE_SIMULATION=false
+SESSION_STORE_PATH=data/sessions.json
+```
+
+> **SMS Number Note:** If you set a `+880` number for `USER_ALERT_PHONE`, regional carrier Alphanumeric Sender ID rules on Grameenphone/Robi/Teletalk can block SMS delivery. Using a verified non-restricted number for live SMS delivery while showing the logged `SMS_ALERT_PAYLOAD` on the dashboard keeps demos reliable.
+
+### 2. Frontend Dashboard Hosting (Netlify / Vercel)
+
+Set the project root / base directory to `dashboard` (see [dashboard/netlify.toml](dashboard/netlify.toml)) and configure:
+
+```env
+NEXT_PUBLIC_API_URL=https://<your-backend-domain>
+```
+
+### 3. Twilio Console Webhook Setup
+
+Go to **Phone Numbers → Manage → Active numbers → Your Twilio Number → Voice Configuration**:
+
+- **A call comes in:** `https://<your-backend-domain>/voice/incoming` (`HTTP POST`)
+- **Call status changes (Status Callback):** `https://<your-backend-domain>/voice/status` (`HTTP POST`)
+- **ConversationRelay WebSocket:** No separate Twilio field required — `POST /voice/incoming` automatically returns `<ConversationRelay url="wss://<your-backend-domain>/relay" ... />`.
+
+### 4. Production Smoke Check
+
+1. `GET https://<your-backend-domain>/health` returns `{"status":"ok","service":"kothaguard-scam-shield"}`.
+2. Open `https://<your-dashboard-domain>` and confirm the **Backend Online** status badge is green with zero browser CORS errors.
+3. Dial your Twilio number from a phone:
+   - Default answer greets in Bangla (`bn-IN`).
+   - Press `2` on the keypad to switch immediately to English (`en-US`).
+   - Mention a PIN/OTP or "account will be blocked" and confirm the live `0–100` risk meter, active flags, transcript, and SMS Alert payload appear on the dashboard.
 
 ## API & Testing Endpoints
 
@@ -86,7 +130,7 @@ Set `TWILIO_VALIDATE_SIGNATURE=true` in `.env` to enforce `X-Twilio-Signature` v
 | `GET /voice/sessions` | List all live and persisted call sessions |
 | `GET /voice/sessions/:callSid` | Inspect a single call session by `callSid` |
 | `GET /voice/alerts` | List structured `SMS_ALERT_PAYLOAD` logs |
-| `POST /voice/simulate-turn` | Local/non-production simulation trigger for testing risk scoring and SMS deduplication without placing a live call |
+| `POST /voice/simulate-turn` | Non-production simulation trigger for testing risk scoring and SMS deduplication without placing a live call |
 
 ### Build & Test
 
@@ -95,24 +139,6 @@ npm run build
 npm run build --prefix dashboard
 npm test
 ```
-
-## Environment Variables
-
-| Variable | Description |
-| --- | --- |
-| `PORT` | Backend HTTP/WebSocket port (default `3000`) |
-| `DASHBOARD_ORIGIN` | Allowed CORS origin(s) for dashboard (default `http://localhost:3001`) |
-| `TWILIO_ACCOUNT_SID` | Twilio Account SID |
-| `TWILIO_AUTH_TOKEN` | Twilio Auth Token |
-| `TWILIO_FROM_NUMBER` | Twilio phone number in E.164 format |
-| `USER_ALERT_PHONE` | Recipient phone number for SMS scam alerts |
-| `TWILIO_VALIDATE_SIGNATURE` | Set `true` to enforce Twilio webhook signature validation |
-| `PUBLIC_BASE_URL` | Public HTTPS base URL used for webhook signature verification |
-| `PUBLIC_WSS_URL` | Public WebSocket URL for ConversationRelay (`wss://<tunnel>/relay`) |
-| `GEMINI_API_KEY` | Google Gemini API key |
-| `GEMINI_MODEL` | Gemini model ID (default `gemini-2.5-flash`) |
-| `ENABLE_SIMULATION` | Set `true` to allow `/voice/simulate-turn` in production |
-| `SESSION_STORE_PATH` | Path for persisted JSON session snapshot (default `data/sessions.json`) |
 
 ## License
 
