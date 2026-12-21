@@ -1,0 +1,35 @@
+services:
+  - type: web
+    name: kothaguard-scam-shield
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "3000"
+      - key: NODE_ENV
+        value: production
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: PUBLIC_WSS_URL
+        sync: false
+      - key: DASHBOARD_ORIGIN
+        sync: false
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_AUTH_TOKEN
+        sync: false
+      - key: TWILIO_FROM_NUMBER
+        sync: false
+      - key: USER_ALERT_PHONE
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: TWILIO_VALIDATE_SIGNATURE
+        value: "true"
+      - key: ENABLE_SIMULATION
+        value: "false"
+      - key: SESSION_STORE_PATH
+        value: data/sessions.json
