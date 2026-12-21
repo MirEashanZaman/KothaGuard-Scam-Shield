@@ -50,6 +50,16 @@ KothaGuard keeps the voice path low-latency and avoids unnecessary abstraction w
 | **Modular DI** | `AiModule`, `CallsModule`, `NotificationsModule` | Scopes AI, telephony/risk state, and SMS alerting cleanly across NestJS dependency injection boundaries. |
 | **Idempotent Alerting** | `alertSent` + `sentCallSids` guard | Guarantees at most one SMS alert per `callSid` across mid-call (`riskScore >= 75`), WebSocket `close`, and `POST /voice/status` triggers. |
 
+## Security & Threat Model
+
+KothaGuard targets voice social-engineering (vishing) against mobile-banking users with lightweight, low-latency controls:
+
+- **Prompt-Injection Isolation:** Caller speech (`voicePrompt`) is treated strictly as untrusted input. Persona rules and PIN/OTP/NID safety guardrails live in Gemini system instructions, and responses are constrained to a strict JSON schema (`responseSchema`).
+- **PII / Credential Redaction (DLP):** `redactSensitiveText()` masks English and Bangla PIN, OTP, password, card, and Bangladesh NID digit sequences before transcripts or summaries are written to `data/sessions.json`, returned to the dashboard, or included in `SMS_ALERT_PAYLOAD`.
+- **Webhook Authenticity & Attack Surface:** `TwilioSignatureGuard` verifies `X-Twilio-Signature` HMAC headers on `POST /voice/incoming` and `POST /voice/status` when `TWILIO_VALIDATE_SIGNATURE=true`. `POST /voice/simulate-turn` is disabled in `production` unless `ENABLE_SIMULATION=true`.
+- **Transport, CORS & Container Hygiene:** Twilio ConversationRelay connects over TLS (`wss://`), CORS is locked to `DASHBOARD_ORIGIN`, `.env` is excluded from git and Docker layers, and the production container runs as non-root `USER node`.
+- **Scope & Honesty Boundary:** KothaGuard screens *forwarded* calls routed to a Twilio number using conversational risk detection. It does **not** perform carrier/SS7 interception, voice biometric authentication, or bank-side account holds.
+
 ## Local Run Commands (`3000` + `3001`)
 
 1. Install dependencies for backend and dashboard:
