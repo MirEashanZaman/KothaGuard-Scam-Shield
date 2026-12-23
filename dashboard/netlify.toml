@@ -4,3 +4,9 @@
 
 [[plugins]]
   package = "@netlify/plugin-nextjs"
+
+[[redirects]]
+  from = "/api/*"
+  to = "https://kothaguard-scam-shield.onrender.com/:splat"
+  status = 200
+  force = true
