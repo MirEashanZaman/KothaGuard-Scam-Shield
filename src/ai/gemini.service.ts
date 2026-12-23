@@ -62,14 +62,18 @@ const ANALYSIS_SCHEMA = {
   ],
 };
 
+const DEFAULT_GEMINI_TIMEOUT_MS = 4500;
+
 @Injectable()
 export class GeminiService {
   private readonly logger = new Logger(GeminiService.name);
   private readonly model: string;
+  private readonly timeoutMs: number;
   private readonly client: GoogleGenAI | null;
 
   constructor() {
     this.model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+    this.timeoutMs = this.resolveTimeoutMs();
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     this.client = apiKey ? new GoogleGenAI({ apiKey }) : null;
   }
@@ -95,19 +99,23 @@ export class GeminiService {
       : `Latest caller message:\n${voicePrompt}`;
 
     try {
-      const response = await this.client.models.generateContent({
-        model: this.model,
-        contents: promptText,
-        config: {
-          systemInstruction: this.buildSystemInstruction(language),
-          responseMimeType: 'application/json',
-          responseSchema: ANALYSIS_SCHEMA,
-          temperature: 0.4,
-        },
-      });
+      const response = await this.withTimeout(
+        this.client.models.generateContent({
+          model: this.model,
+          contents: promptText,
+          config: {
+            systemInstruction: this.buildSystemInstruction(language),
+            responseMimeType: 'application/json',
+            responseSchema: ANALYSIS_SCHEMA,
+            temperature: 0.4,
+          },
+        }),
+        this.timeoutMs,
+      );
 
       const rawText = response.text?.trim();
       if (!rawText) {
+        this.logger.warn('Gemini returned an empty response; using fallback reply');
         return this.buildFallback(language, 'Empty Gemini response');
       }
 
@@ -128,8 +136,8 @@ export class GeminiService {
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      this.logger.error(`Gemini analysis failed: ${message}`);
-      return this.buildFallback(language, 'Gemini request failed');
+      this.logger.warn(`Gemini fallback triggered: ${message}`);
+      return this.buildFallback(language, 'Gemini fallback reply used');
     }
   }
 
@@ -153,9 +161,35 @@ export class GeminiService {
 
   private defaultStallReply(language: CallLanguage): string {
     if (language === 'en') {
-      return 'Sorry, the line is a bit unclear. Could you please tell me your employee ID and branch name first?';
+      return "Sorry, I didn't hear that clearly. Could you repeat that?";
     }
-    return 'দুঃখিত, আপনার কথা ঠিকমতো বুঝতে পারিনি। আগে আপনার এজেন্ট আইডি আর ব্রাঞ্চের নামটা বলবেন?';
+    return 'দুঃখিত, আমি ঠিকমতো শুনতে পাইনি। একটু আবার বলবেন?';
+  }
+
+  private resolveTimeoutMs(): number {
+    const parsed = Number(process.env.GEMINI_TIMEOUT_MS);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return parsed;
+    }
+    return DEFAULT_GEMINI_TIMEOUT_MS;
+  }
+
+  private async withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<T>((_, reject) => {
+          timer = setTimeout(() => {
+            reject(new Error(`Gemini request timed out after ${ms}ms`));
+          }, ms);
+        }),
+      ]);
+    } finally {
+      if (timer) {
+        clearTimeout(timer);
+      }
+    }
   }
 
   private buildFallback(
